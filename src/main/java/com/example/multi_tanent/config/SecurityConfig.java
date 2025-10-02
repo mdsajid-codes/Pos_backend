@@ -103,10 +103,10 @@ public class SecurityConfig {
   @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOrigins(java.util.List.of("http://localhost:5173", "https://gtrhrms.netlify.app","http://localhost:8080//")); // React app URL
-        config.setAllowedMethods(java.util.List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+        config.setAllowedOrigins(java.util.List.of("*"));
+        config.setAllowedMethods(java.util.List.of("*"));
         config.setAllowedHeaders(java.util.List.of("*"));
-        config.setAllowCredentials(true); // If using cookies or auth headers
+        config.setAllowCredentials(false);
 
         config.setExposedHeaders(Arrays.asList("Content-Disposition")); 
         
