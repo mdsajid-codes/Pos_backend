@@ -1,20 +1,13 @@
 // com/example/multi_tanent/master/service/TenantProvisioningService.java
 package com.example.multi_tanent.master.service;
 
-import com.example.multi_tanent.config.TenantRegistry;
-import com.example.multi_tanent.master.dto.ProvisionTenantRequest;
-import com.example.multi_tanent.master.entity.ServiceModule;
-import com.example.multi_tanent.master.entity.MasterTenant;
-import com.example.multi_tanent.pos.entity.Category;
-import com.example.multi_tanent.spersusers.enitity.Store;
-import com.example.multi_tanent.pos.entity.TaxRate;
-import com.example.multi_tanent.spersusers.enitity.Tenant;
-import com.example.multi_tanent.spersusers.enitity.User;
-import com.example.multi_tanent.master.repository.MasterTenantRepository; // Keep this line
-import com.zaxxer.hikari.HikariDataSource;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.EntityManagerFactory;
-import jakarta.transaction.Transactional;
+import java.time.LocalDateTime;
+import java.util.Properties;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+import javax.sql.DataSource;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
@@ -22,12 +15,20 @@ import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
-import javax.sql.DataSource;
+import com.example.multi_tanent.config.TenantRegistry;
+import com.example.multi_tanent.master.dto.ProvisionTenantRequest;
+import com.example.multi_tanent.master.entity.MasterTenant;
+import com.example.multi_tanent.master.entity.ServiceModule;
+import com.example.multi_tanent.master.enums.Role;
+import com.example.multi_tanent.master.repository.MasterTenantRepository; // Keep this line
+import com.example.multi_tanent.spersusers.enitity.Store;
+import com.example.multi_tanent.spersusers.enitity.Tenant;
+import com.example.multi_tanent.spersusers.enitity.User;
+import com.zaxxer.hikari.HikariDataSource;
 
-import java.math.BigDecimal;
-import java.time.LocalDateTime;
-import java.util.Properties;
-import java.util.regex.Pattern;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
+import jakarta.transaction.Transactional;
 
 @Service
 public class TenantProvisioningService {
@@ -69,7 +70,7 @@ public class TenantProvisioningService {
         masterJdbc.execute("CREATE DATABASE IF NOT EXISTS `" + dbName + "` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
 
         // 3) Save to master_tenant
-        String jdbcUrl = "jdbc:mysql://" + mysqlHost + ":3306/" + dbName;
+        String jdbcUrl = "jdbc:mysql://" + mysqlHost + ":19783/" + dbName;
         MasterTenant mt = new MasterTenant();
         mt.setTenantId(tenantId);
         mt.setCompanyName(req.companyName());
@@ -113,6 +114,41 @@ public class TenantProvisioningService {
         return ds;
     }
 
+    public void updateAdminRoles(MasterTenant tenant, Set<Role> newRoles) {
+        if (newRoles == null || newRoles.isEmpty()) {
+            // If no roles are provided, do nothing.
+            return;
+        }
+
+        try (HikariDataSource tenantDs = createTempDataSource(tenant)) {
+            LocalContainerEntityManagerFactoryBean emfBean = new LocalContainerEntityManagerFactoryBean();
+            emfBean.setDataSource(tenantDs);
+            // Scan all packages to ensure User entity is found
+            emfBean.setPackagesToScan(ServiceModule.getPackagesForModules(tenant.getServiceModules()));
+            emfBean.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
+            Properties p = new Properties();
+            p.put("hibernate.hbm2ddl.auto", "none");
+            p.put("hibernate.dialect", "org.hibernate.dialect.MySQLDialect");
+            emfBean.setJpaProperties(p);
+            emfBean.afterPropertiesSet();
+
+            EntityManagerFactory emf = emfBean.getObject();
+            try (EntityManager em = emf.createEntityManager()) {
+                em.getTransaction().begin();
+
+                // Find the user with the TENANT_ADMIN role. This assumes there is one primary admin.
+                User adminUser = em.createQuery("SELECT u FROM User u JOIN u.roles r WHERE r IN (:roles)", User.class)
+                        .setParameter("roles", Set.of(Role.HRMS_ADMIN, Role.POS_ADMIN))
+                        .getResultStream().findFirst().orElse(null);
+
+                if (adminUser != null) {
+                    adminUser.setRoles(newRoles);
+                    em.merge(adminUser);
+                }
+                em.getTransaction().commit();
+            }
+        }
+    }
     private void createOrUpdateSchema(DataSource tenantDs, String ddlAction, String... packagesToScan) {
         LocalContainerEntityManagerFactoryBean emfBean = new LocalContainerEntityManagerFactoryBean();
         emfBean.setDataSource(tenantDs);
